@@ -11,13 +11,27 @@
 //   solveLeastSquaresQR 的 singular 阈值（相对 A 最大列范数）与 ε 口径打架；QR 判秩亏 → skipReason='singular'。
 // - 含非有限 x/y 分量的点 → skipReason='degenerate'（自定口径：solver 不去重不过滤，非有限过滤与去重
 //   由调用方 preprocess 负责；防御性拒解而非静默使用脏数据或抛错）。
-import { FIT_TYPE } from '../appMeta';
+// - kind 门槛（契约 C-15）：仅 real2 可解；real3 → 'no-third-dimension'，complex → 'not-complex'，
+//   先于点数判定（与 templates.ts / inverse.ts / implicit.ts 同口径）。
+import { FIT_TYPE, POINT_KIND } from '../appMeta';
 import { solveLeastSquaresQR } from './linalg';
 import { computeMetrics } from './metrics';
 import type { CandidateRecord, Coefficient, Domain, FitType, RawPoint, SolveContext, SkipReason } from './types';
 
 /** n === paramCount 时的固定提示（契约 C-1） */
 const INTERPOLATION_NOTE = '点数等于参数数，结果为插值，外推不可靠';
+
+/**
+ * kind 门槛（契约 C-15）：常数/一次/二次/三次仅对 real2 求解；real3 → no-third-dimension，
+ * complex → not-complex。空集返回 null（无 kind 可判），交给点数判定（与 templates.ts 同口径）。
+ */
+function kindSkipReason(points: readonly RawPoint[]): SkipReason | null {
+  const first = points.length > 0 ? points[0] : undefined;
+  if (first === undefined) return null;
+  if (first.kind === POINT_KIND.REAL3) return 'no-third-dimension';
+  if (first.kind === POINT_KIND.COMPLEX) return 'not-complex';
+  return null;
+}
 
 /** 多项式系数名（DATA.md §8.2）：a0 为常数项 */
 const POLY_COEF_NAMES = ['a0', 'a1', 'a2', 'a3'] as const;
@@ -131,6 +145,10 @@ type CandidateRecordShape = CandidateRecord;
 export function solveConstant(ctx: SolveContext, points: readonly RawPoint[]): CandidateRecordShape {
   const common: CandidateCommon = { key: 'constant', type: FIT_TYPE.CONSTANT, order: null, paramCount: 1 };
   const n = points.length;
+  const kindSkip = kindSkipReason(points);
+  if (kindSkip !== null) {
+    return inapplicable(ctx, common, kindSkip);
+  }
   if (n === 0) {
     return inapplicable(ctx, common, 'points-insufficient');
   }
@@ -181,6 +199,10 @@ export function solvePolynomial(ctx: SolveContext, points: readonly RawPoint[], 
   const type = POLY_TYPE[order];
   const common: CandidateCommon = { key: `${type}:${order}`, type, order, paramCount: order + 1 };
   const n = points.length;
+  const kindSkip = kindSkipReason(points);
+  if (kindSkip !== null) {
+    return inapplicable(ctx, common, kindSkip);
+  }
   if (n < POLY_MIN_POINTS[order]) {
     return inapplicable(ctx, common, 'points-insufficient');
   }

@@ -19,7 +19,9 @@
 //   最小 K」挑选——取值规则归 fitPoints 主流程（T2.10）。
 // - 含非有限 x/y 分量的点 → skipReason='degenerate'（自定口径：solver 不去重不过滤，非有限
 //   过滤与去重由调用方 preprocess 负责；防御性拒解而非静默使用脏数据或抛错）。
-import { FIT_TYPE, LIMITS } from '../appMeta';
+// - kind 门槛（契约 C-15）：仅 real2 可解；real3 → 'no-third-dimension'，complex → 'not-complex'，
+//   先于点数与 fixedTerms 判定（与 templates.ts / inverse.ts / implicit.ts 同口径）。
+import { FIT_TYPE, LIMITS, POINT_KIND } from '../appMeta';
 import { solveLeastSquaresQR } from './linalg';
 import { computeMetrics } from './metrics';
 import type { CandidateRecord, Coefficient, Domain, RawPoint, SolveContext, SkipReason } from './types';
@@ -64,6 +66,18 @@ interface FourierCommon {
  * key 用 fourier:0 与可解候选的 fourier:K 区分；paramCount 记 K=1 的最小参数数 3，仅作占位。
  */
 const GUARD_COMMON: FourierCommon = { key: 'fourier:0', terms: null, paramCount: 3 };
+
+/**
+ * kind 门槛（契约 C-15）：傅里叶仅对 real2 求解；real3 → no-third-dimension，complex → not-complex。
+ * 空集返回 null（无 kind 可判），交给点数判定（与 templates.ts 同口径）。
+ */
+function kindSkipReason(points: readonly RawPoint[]): SkipReason | null {
+  const first = points.length > 0 ? points[0] : undefined;
+  if (first === undefined) return null;
+  if (first.kind === POINT_KIND.REAL3) return 'no-third-dimension';
+  if (first.kind === POINT_KIND.COMPLEX) return 'not-complex';
+  return null;
+}
 
 /** 不可解记录：applicable=false + skipReason，其余指标置 null（DATA.md §4 通用规则） */
 function inapplicable(ctx: SolveContext, common: FourierCommon, skipReason: SkipReason, redundant: boolean): CandidateRecord {
@@ -241,6 +255,11 @@ function solveFourierK(ctx: SolveContext, points: readonly RawPoint[], K: number
  *   ctx.redundancyMin 置 0 实现，solver 不感知 lockType）。
  */
 export function solveFourier(ctx: SolveContext, points: readonly RawPoint[], fixedTerms: number | null): readonly CandidateRecord[] {
+  // kind 门槛优先于点数与 fixedTerms 判定（契约 C-15）
+  const kindSkip = kindSkipReason(points);
+  if (kindSkip !== null) {
+    return [inapplicable(ctx, GUARD_COMMON, kindSkip, false)];
+  }
   if (fixedTerms !== null) {
     // fitPoints 已校验 fourierTerms ∈ 1..8；直调防御：非法 K 记 degenerate 拒解，不抛错
     if (!Number.isInteger(fixedTerms) || fixedTerms < 1 || fixedTerms > LIMITS.FOURIER_MAX_TERMS) {
