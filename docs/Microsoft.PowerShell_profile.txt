@@ -1,0 +1,296 @@
+# ==========================================
+# 1. 常规开发命令
+# ==========================================
+function ChangeCache {
+    <#
+    .SYNOPSIS
+        Isolates Rust compilation cache and executes a development command.
+    .DESCRIPTION
+        Redirects the Rust compilation cache to a dedicated directory to prevent the C: drive from filling up.
+        You can specify a custom path using the optional third positional argument.
+    .PARAMETER Drive
+        Required. The drive letter for caching (e.g., S or D).
+    .PARAMETER Command
+        Required. The actual command to run, wrapped in quotes (e.g., "pnpm tauri dev").
+    .PARAMETER CustomCache
+        Optional. A custom absolute path for the cache.
+    .EXAMPLE
+        ChangeCache S "pnpm tauri dev"
+        Uses drive S for cache and starts the Tauri dev server.
+    .EXAMPLE
+        ChangeCache S "pnpm tauri dev" "D:\MyOldCache"
+        Forces the cache path to D:\MyOldCache.
+    #>
+    param(
+        [Parameter(Mandatory=$true, Position=0)]
+        [string]$Drive,
+        
+        [Parameter(Mandatory=$true, Position=1)]
+        [string]$Command,
+
+        [Parameter(Mandatory=$false, Position=2)]
+        [string]$CustomCache = $null
+    )
+
+    # 统一格式化盘符（防止用户输入 S: 或 s 导致路径拼接失败）
+    $DriveLetter = $Drive.TrimEnd(':')
+    $TargetDrive = "${DriveLetter}:\"
+
+    # ==========================================
+    # [保护措施 1] 目标盘存在性检查
+    # 场景：用户拔了移动硬盘，或者输错了盘符，且没有指定自定义缓存路径。
+    # 处理：拦截执行，提供交互式选择，避免直接把几十 G 的垃圾全部吐在当前（C）盘。
+    # ==========================================
+    if (-not (Test-Path $TargetDrive) -and -not $CustomCache) {
+        Write-Host "[Warning] Target drive $TargetDrive does not exist and no CustomCache provided." -ForegroundColor Red
+        $choice = Read-Host "Do you want to compile in the current directory without cache redirection? (1=Yes, 0=No)"
+        if ($choice -ne '1') { return }
+        Write-Host "[Info] Cache redirection ignored." -ForegroundColor Yellow
+        cmd /c $Command
+        return
+    }
+
+    # ==========================================
+    # [核心逻辑] 确定最终的缓存路径
+    # 优先使用用户传入的 CustomCache；如果没有，则自动分配。
+    # ==========================================
+    if ($CustomCache) {
+        $TargetCache = $CustomCache
+        Write-Host "[Custom] Using specified cache path: $TargetCache" -ForegroundColor Magenta
+    } else {
+        # [智能分配] 尝试读取 Git 仓库名作为项目名；如果不在 Git 仓库，则使用当前文件夹名
+        $gitRoot = git rev-parse --show-toplevel 2>$null
+        if ($LASTEXITCODE -eq 0) { $projName = Split-Path -Leaf $gitRoot } 
+        else { $projName = Split-Path -Leaf (Get-Location) }
+        $TargetCache = "${DriveLetter}:\Rust-Cache\$projName"
+        Write-Host "Isolated cache enabled: $TargetCache" -ForegroundColor Cyan
+    }
+    
+    # 注入环境变量并执行命令
+    $env:CARGO_TARGET_DIR = $TargetCache
+    cmd /c $Command
+}
+
+# 中文帮助专用函数
+function ChangeCache-Zh {
+    Write-Host "`nNAME" -ForegroundColor Cyan
+    Write-Host "    ChangeCache"
+    Write-Host "`nSYNOPSIS" -ForegroundColor Cyan
+    Write-Host "    隔离 Rust 编译缓存，并执行指定的开发命令。"
+    Write-Host "`nSYNTAX" -ForegroundColor Cyan
+    Write-Host "    ChangeCache [-Drive] <String> [-Command] <String> [[-CustomCache] <String>] [<CommonParameters>]"
+    Write-Host "`nDESCRIPTION" -ForegroundColor Cyan
+    Write-Host "    自动将几十GB的 Rust 编译缓存重定向到指定盘的专用目录中，防止 C 盘爆满。"
+    Write-Host "    如果不提供第三个参数，默认缓存路径为：<盘符>:\Rust-Cache\<项目名>。"
+    Write-Host "`nPARAMETERS" -ForegroundColor Cyan
+    Write-Host "    -Drive <String>"
+    Write-Host "        必填。指定用于存放缓存的盘符，直接输入字母即可（如 S 或 D）。"
+    Write-Host "    -Command <String>"
+    Write-Host "        必填。你要执行的实际命令，必须使用双引号包裹（如 `"pnpm tauri dev`"）。"
+    Write-Host "    -CustomCache <String>"
+    Write-Host "        可选。自定义绝对缓存路径。如果不填，默认使用盘符规则。"
+    Write-Host "`nEXAMPLES" -ForegroundColor Cyan
+    Write-Host "    PS> ChangeCache S `"pnpm tauri dev`""
+    Write-Host "    PS> ChangeCache S `"pnpm tauri dev`" `"D:\MyOldCache`""
+    Write-Host "`nREMARKS" -ForegroundColor Cyan
+    Write-Host "    要查看英文文档，请运行: Get-Help ChangeCache -Detailed`n"
+}
+
+
+# ==========================================
+# 2. 打包专用命令
+# ==========================================
+function ChangeBuild {
+    <#
+    .SYNOPSIS
+        Isolates Rust cache for building and intelligently extracts installers.
+    .DESCRIPTION
+        Redirects the cache, executes the build command, and automatically extracts installers.
+        Uses hardware detection to decide between copying files or creating shortcuts.
+    .PARAMETER Drive
+        Required. The drive letter for caching (e.g., S).
+    .PARAMETER Command
+        Required. The actual build command, wrapped in quotes (e.g., "npx tauri build").
+    .PARAMETER CustomCache
+        Optional. A custom absolute path for the cache.
+    .EXAMPLE
+        ChangeBuild S "npx tauri build"
+        Builds using drive S for cache and extracts the resulting installer.
+    #>
+    param(
+        [Parameter(Mandatory=$true, Position=0)]
+        [string]$Drive,
+        
+        [Parameter(Mandatory=$true, Position=1)]
+        [string]$Command,
+
+        [Parameter(Mandatory=$false, Position=2)]
+        [string]$CustomCache = $null
+    )
+
+    $DriveLetter = $Drive.TrimEnd(':')
+    $TargetDrive = "${DriveLetter}:\"
+
+    # ==========================================
+    # [保护措施 1] 目标盘存在性检查
+    # ==========================================
+    if (-not (Test-Path $TargetDrive) -and -not $CustomCache) {
+        Write-Host "[Warning] Target drive $TargetDrive does not exist." -ForegroundColor Red
+        $choice = Read-Host "Do you want to build in the current directory without cache redirection? (1=Yes, 0=No)"
+        if ($choice -ne '1') { return }
+        $TargetCache = (Get-Location).Path + "\src-tauri\target"
+    } else {
+        # ==========================================
+        # [核心逻辑] 确定缓存路径与产物输出路径
+        # ==========================================
+        if ($CustomCache) {
+            $TargetCache = $CustomCache
+            Write-Host "[Custom] Using specified cache path: $TargetCache" -ForegroundColor Magenta
+            # 如果用了自定义路径，重新提取盘符，用于后续硬件检测
+            $DriveLetter = (Split-Path -Qualifier $CustomCache).TrimEnd(':')
+        } else {
+            $gitRoot = git rev-parse --show-toplevel 2>$null
+            if ($LASTEXITCODE -eq 0) { $projName = Split-Path -Leaf $gitRoot } 
+            else { $projName = Split-Path -Leaf (Get-Location) }
+            $TargetCache = "${DriveLetter}:\Rust-Cache\$projName"
+            Write-Host "Isolated cache enabled: $TargetCache" -ForegroundColor Cyan
+        }
+        $env:CARGO_TARGET_DIR = $TargetCache
+    }
+
+    # 自动为产物建立集中归档目录
+    $BundleOutput = "${DriveLetter}:\Bundles\$projName"
+    if (-not (Test-Path "${DriveLetter}:\")) { $BundleOutput = (Get-Location).Path + "\Bundles" }
+
+    Write-Host "Executing build command: $Command" -ForegroundColor Yellow
+    Write-Host "=========================================" -ForegroundColor DarkGray
+
+    cmd /c $Command
+    
+    # ==========================================
+    # [保护措施 2] 编译失败拦截
+    # 场景：代码有语法错误或依赖缺失，导致编译报错。
+    # 处理：直接退出函数，不再执行后续的无意义产物扫描。
+    # ==========================================
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "`n[Error] Build command failed. Skipping artifact extraction." -ForegroundColor Red
+        return
+    }
+
+    # ==========================================
+    # [保护措施 3] 硬件探测与动态阈值判定
+    # 场景：想根据硬盘快慢决定是直接复制安装包，还是建个快捷方式。
+    # 处理：如果获取物理磁盘信息失败（比如虚拟机或特殊驱动），退化为固定 200MB 阈值。
+    # ==========================================
+    Write-Host "`n[Info] Build successful. Evaluating file processing strategy..." -ForegroundColor Magenta
+    
+    $useFixedThreshold = $false
+    $fixedThresholdMB = 200
+    $sizeThresholdBytes = $fixedThresholdMB * 1024 * 1024
+    $hwType = "Unknown"
+
+    try {
+        $partition = Get-Partition -DriveLetter $DriveLetter -ErrorAction Stop
+        $physicalDisk = $partition | Get-Disk | Get-PhysicalDisk -ErrorAction Stop
+        
+        $mediaType = $physicalDisk.MediaType
+        $busType = $physicalDisk.BusType
+        
+        # 动态计算速度与阈值
+        if ($mediaType -eq 'SSD' -and $busType -eq 'NVMe') { $estSpeedMBps = 1500; $hwType = "NVMe SSD" }
+        elseif ($mediaType -eq 'SSD') { $estSpeedMBps = 450; $hwType = "SATA SSD" }
+        elseif ($busType -eq 'USB') { $estSpeedMBps = 100; $hwType = "USB Storage" }
+        elseif ($mediaType -eq 'HDD') { $estSpeedMBps = 100; $hwType = "HDD" }
+        else { $useFixedThreshold = $true }
+
+        if (-not $useFixedThreshold) {
+            # 设定最大等待 3 秒的复制时间
+            $sizeThresholdBytes = $estSpeedMBps * 3 * 1024 * 1024
+            Write-Host "[Hardware] Target drive detected as: $hwType (Est. speed: $estSpeedMBps MB/s)" -ForegroundColor DarkCyan
+            Write-Host "[Rule] Dynamic threshold: Files > $([math]::Round($sizeThresholdBytes / 1MB, 0)) MB will be linked as shortcuts." -ForegroundColor DarkGray
+        }
+    } catch { 
+        # 硬件检测失败，触发保底降级
+        $useFixedThreshold = $true 
+    }
+
+    if ($useFixedThreshold) {
+        Write-Host "[Fallback] Unable to read accurate hardware type." -ForegroundColor Yellow
+        Write-Host "[Rule] Degraded to fixed threshold: Files > $fixedThresholdMB MB will be linked as shortcuts." -ForegroundColor DarkGray
+    }
+
+    # ==========================================
+    # [核心逻辑] 全局扫描并处理产物
+    # ==========================================
+    New-Item -ItemType Directory -Force -Path $BundleOutput | Out-Null
+    $allFoundFiles = @()
+    
+    # 扫描桌面端 (Windows/Linux/macOS)
+    $bundleDir = "$TargetCache\release\bundle"
+    if (Test-Path $bundleDir) { $allFoundFiles += Get-ChildItem -Path $bundleDir -Recurse -Include *.msi, *.exe, *.deb, *.rpm, *.AppImage, *.dmg }
+    
+    # 扫描移动端 (Android)
+    $androidBuildDir = Join-Path (Get-Location) "src-tauri\gen\android\app\build\outputs"
+    if (Test-Path $androidBuildDir) { $allFoundFiles += Get-ChildItem -Path $androidBuildDir -Recurse -Include *.apk, *.aab }
+    
+    if ($allFoundFiles.Count -gt 0) {
+        $WshShell = New-Object -ComObject WScript.Shell
+        $results = @()
+        
+        # 遍历找到的包，执行“复制”或“建快捷方式”
+        foreach ($file in $allFoundFiles) {
+            $destPath = Join-Path $BundleOutput $file.Name
+            $sizeMB = [math]::Round($file.Length / 1MB, 2)
+            
+            if ($file.Length -le $sizeThresholdBytes) {
+                # 小于阈值：直接极速复制
+                Copy-Item -Path $file.FullName -Destination $destPath -Force
+                $results += [PSCustomObject]@{ FileName = $file.Name; SizeMB = $sizeMB; Action = "Copied" }
+            } else {
+                # 大于阈值：瞬间创建快捷方式，避免长时间卡顿
+                if (Test-Path $destPath) { Remove-Item -Path $destPath -Force }
+                $shortcutPath = "$destPath.lnk"
+                $shortcut = $WshShell.CreateShortcut($shortcutPath)
+                $shortcut.TargetPath = $file.FullName
+                $shortcut.Save()
+                $results += [PSCustomObject]@{ FileName = "$($file.Name) (Shortcut)"; SizeMB = $sizeMB; Action = "Shortcut created" }
+            }
+        }
+        Write-Host "`n[Success] Artifacts processed. Destination folder:" -ForegroundColor Green
+        Write-Host "$BundleOutput" -ForegroundColor Cyan
+        $results | Format-Table -AutoSize
+    } else {
+        # ==========================================
+        # [保护措施 4] 产物找不到的兜底报错
+        # 场景：代码虽然编译过了，但配置被改，或者生成路径不对。
+        # 处理：红灯高亮报错，指导用户去缓存区手动捞包，而不是静默失败。
+        # ==========================================
+        Write-Host "`n[Error] No build artifacts found!" -ForegroundColor Red
+        Write-Host "Please check the cache directory manually:" -ForegroundColor Yellow
+        Write-Host "Cache: $TargetCache" -ForegroundColor DarkGray
+    }
+}
+
+# 中文帮助专用函数
+function ChangeBuild-Zh {
+    Write-Host "`nNAME" -ForegroundColor Cyan
+    Write-Host "    ChangeBuild"
+    Write-Host "`nSYNOPSIS" -ForegroundColor Cyan
+    Write-Host "    隔离 Rust 缓存执行打包，并智能提取各平台安装包。"
+    Write-Host "`nSYNTAX" -ForegroundColor Cyan
+    Write-Host "    ChangeBuild [-Drive] <String> [-Command] <String> [[-CustomCache] <String>] [<CommonParameters>]"
+    Write-Host "`nDESCRIPTION" -ForegroundColor Cyan
+    Write-Host "    自动重定向编译缓存并打包。打包完成后，会自动扫描各平台产物，并根据目标盘的物理介质"
+    Write-Host "    动态设定阈值：小文件直接复制，大文件创建快捷方式。"
+    Write-Host "`nPARAMETERS" -ForegroundColor Cyan
+    Write-Host "    -Drive <String>"
+    Write-Host "        必填。指定用于存放缓存的盘符（如 S）。"
+    Write-Host "    -Command <String>"
+    Write-Host "        必填。要执行的实际打包命令，必须使用双引号包裹（如 `"npx tauri build`"）。"
+    Write-Host "    -CustomCache <String>"
+    Write-Host "        可选。自定义绝对缓存路径。如果不填，默认使用盘符规则。"
+    Write-Host "`nEXAMPLES" -ForegroundColor Cyan
+    Write-Host "    PS> ChangeBuild S `"npx tauri build`""
+    Write-Host "`nREMARKS" -ForegroundColor Cyan
+    Write-Host "    要查看英文文档，请运行: Get-Help ChangeBuild -Detailed`n"
+}

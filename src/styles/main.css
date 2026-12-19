@@ -1,0 +1,52 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* 主题 CSS 变量（真源：STAGES.md §UI 视觉规范，C-17） */
+:root {
+  --color-bg: #f2f2f7;
+  --color-panel: rgba(255, 255, 255, 0.82);
+  --color-card: #ffffff;
+  --color-text: #1c1c1e;
+  --color-text-secondary: #6e6e73;
+  --color-separator: rgba(60, 60, 67, 0.18);
+  --color-accent: #0a84ff;
+  --shadow-modal-color: rgba(0, 0, 0, 0.16);
+  --shadow-card-color: rgba(0, 0, 0, 0.08);
+  --overlay-color: rgba(0, 0, 0, 0.35);
+
+  --radius-modal: 20px;
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --radius-popover: 14px;
+
+  --shadow-modal: 0 24px 60px var(--shadow-modal-color);
+  --shadow-card: 0 8px 30px var(--shadow-card-color);
+  --shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.10);
+
+  --motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-ms-min: 150ms;
+  --motion-ms-max: 250ms;
+}
+
+.dark {
+  --color-bg: #000000;
+  --color-panel: rgba(30, 30, 32, 0.82);
+  --color-card: #1c1c1e;
+  --color-text: #f2f2f7;
+  --color-text-secondary: #98989d;
+  --color-separator: rgba(84, 84, 88, 0.42);
+  --color-accent: #0a84ff;
+  --shadow-modal-color: rgba(0, 0, 0, 0.24);
+  --shadow-card-color: rgba(0, 0, 0, 0.32);
+  --overlay-color: rgba(0, 0, 0, 0.55);
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  color: var(--color-text);
+  background: var(--color-bg);
+  font-variant-numeric: tabular-nums;
+}
